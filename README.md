@@ -3,8 +3,9 @@
 ## FOSSA dependency scanning
 
 The `FOSSA` GitHub Actions workflow analyzes the Maven dependency graph and
-fails the **FOSSA dependency policy** job if FOSSA reports policy or
-vulnerability issues. It runs on pushes to `main`, same-repository pull requests
+fails the **FOSSA dependency policy** job if FOSSA reports more than five
+issues. The limit includes all reported policy and vulnerability issues,
+regardless of severity. It runs on pushes to `main`, same-repository pull requests
 targeting `main`, and manual dispatch. Fork pull requests are skipped because
 repository secrets are unavailable to untrusted forks; a skipped check is not
 a successful scan. Push scans run after GitHub receives the push; use a
@@ -20,7 +21,8 @@ To enable it:
 3. Merge the workflow into the default branch and run **Actions > FOSSA > Run
    workflow**. Inspect the analysis summary and FOSSA dashboard for the Maven
    graph, fallback warnings and findings. The job fails explicitly if its
-   secret is missing, analysis fails or policy issues are reported. After
+   secret is missing, analysis or the policy check fails, or the issue limit is
+   exceeded. A full-access API token is required to read issue details. After
    confirming the baseline, require the job in branch protection if desired.
 
 The workflow uses Java 21 and a version-pinned, SHA-256-verified FOSSA CLI.
