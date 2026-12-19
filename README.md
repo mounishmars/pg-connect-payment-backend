@@ -1,5 +1,36 @@
 # PG Connect backend starter
 
+## FOSSA dependency scanning
+
+The `FOSSA` GitHub Actions workflow analyzes the Maven dependency graph and
+fails the **FOSSA dependency policy** job if FOSSA reports policy or
+vulnerability issues. It runs on pushes to `main`, same-repository pull requests
+targeting `main`, and manual dispatch. Fork pull requests are skipped because
+repository secrets are unavailable to untrusted forks; a skipped check is not
+a successful scan. Push scans run after GitHub receives the push; use a
+required pull-request check to block merges that fail the policy.
+
+To enable it:
+
+1. Create a FOSSA organization and API key with permission to analyze and test
+   projects. Configure the organization's licensing and security policies.
+2. Add the key as the repository Actions secret `FOSSA_API_KEY` under
+   **Settings > Secrets and variables > Actions** in GitHub. Never put the key
+   in code, issues, logs, or chat. Configure the Flutter repository separately.
+3. Merge the workflow into the default branch and run **Actions > FOSSA > Run
+   workflow**. Inspect the analysis summary and FOSSA dashboard for the Maven
+   graph, fallback warnings and findings. The job fails explicitly if its
+   secret is missing, analysis fails or policy issues are reported. After
+   confirming the baseline, require the job in branch protection if desired.
+
+The workflow uses Java 21 and a version-pinned, SHA-256-verified FOSSA CLI.
+FOSSA receives dependency graphs and project/revision metadata; CLI telemetry,
+first-party license scans and organization-wide custom license searches are
+disabled. The workflow does not enable snippet scans, vendor discovery, or
+source-archive uploads. FOSSA may fall back to less complete Maven analysis
+if dynamic dependency resolution fails; inspect the scan summary before relying
+on the results.
+
 Spring Boot/PostgreSQL backend for the PG Connect Flutter starter. This is a
 development foundation, **not production-ready software**. The Flutter app
 connects its core login, discovery, booking, invoice and owner workflows to
