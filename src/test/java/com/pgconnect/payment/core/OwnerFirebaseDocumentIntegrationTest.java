@@ -5,9 +5,9 @@ import com.google.firebase.auth.FirebaseAuth;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -39,9 +39,9 @@ class OwnerFirebaseDocumentIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
-    @MockBean FirebaseAuth auth;
-    @MockBean FirebaseIdentity firebase;
-    @MockBean OwnerDocumentScanner scanner;
+    @MockitoBean FirebaseAuth auth;
+    @MockitoBean FirebaseIdentity firebase;
+    @MockitoBean OwnerDocumentScanner scanner;
 
     @DynamicPropertySource
     static void key(DynamicPropertyRegistry registry) { registry.add("OWNER_DOCUMENT_KEY_FILE",TestOwnerDocumentKey::file); }

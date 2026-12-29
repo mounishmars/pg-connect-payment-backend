@@ -33,6 +33,11 @@ source-archive uploads. FOSSA may fall back to less complete Maven analysis
 if dynamic dependency resolution fails; inspect the scan summary before relying
 on the results.
 
+The backend uses Spring Boot 4 and temporarily retains its deprecated Jackson 2
+compatibility module for existing integrations. Maven overrides selected managed
+versions for reported findings; recheck them when upgrading dependencies. A new
+FOSSA scan is required to verify remaining findings.
+
 Spring Boot/PostgreSQL backend for the PG Connect Flutter starter. This is a
 development foundation, **not production-ready software**. The Flutter app
 connects its core login, discovery, booking, invoice and owner workflows to

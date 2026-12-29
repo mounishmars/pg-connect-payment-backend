@@ -1,9 +1,14 @@
 package com.pgconnect.payment.core;
 
+import com.google.auth.oauth2.AccessToken;
+import com.google.auth.oauth2.GoogleCredentials;
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.FirebaseOptions;
 import com.google.firebase.auth.AuthErrorCode;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseAuthException;
 import com.google.firebase.auth.FirebaseToken;
+import com.google.firebase.messaging.FirebaseMessaging;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -14,6 +19,19 @@ import static org.mockito.Mockito.*;
 class FirebaseIdentityTest {
     private final FirebaseAuth auth=mock(FirebaseAuth.class);
     private final FirebaseIdentity identity=new FirebaseIdentity(auth);
+
+    @Test
+    void firebaseClientsInitializeWithResolvedDependencies() {
+        var options=FirebaseOptions.builder().setProjectId("fictional-test-project")
+                .setCredentials(GoogleCredentials.create(new AccessToken("fictional-test-token",null))).build();
+        var app=FirebaseApp.initializeApp(options,"dependency-compatibility-test");
+        try {
+            assertNotNull(FirebaseAuth.getInstance(app));
+            assertNotNull(FirebaseMessaging.getInstance(app));
+        } finally {
+            app.delete();
+        }
+    }
 
     @Test
     void acceptsOnlyVerifiedPhoneIdentityAndChecksRevocation() throws Exception {
