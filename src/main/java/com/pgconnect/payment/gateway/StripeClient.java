@@ -32,7 +32,7 @@ public class StripeClient {
                                                   String customerEmail, String idempotencyKey) throws StripeException {
     long minorUnits = amount.movePointRight(2).longValueExact();
     PaymentIntentCreateParams params = PaymentIntentCreateParams.builder()
-        .setAmount(minorUnits).setCurrency("inr").setDescription("Rent invoice payment " + orderId)
+        .setAmount(minorUnits).setCurrency("inr").setDescription("Invoice payment " + orderId)
         .putMetadata("order_id", orderId).putMetadata("customer_id", customerId)
         .build();
     PaymentIntent intent = testClient().v1().paymentIntents().create(params,

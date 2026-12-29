@@ -31,6 +31,17 @@ public class OwnerLedger {
         entry(owner,null,"commission:"+payment,"RENT_COMMISSION",
                 amount.multiply(MarketplacePolicy.COMMISSION).setScale(2,RoundingMode.HALF_UP).negate(),true);
     }
+    @Transactional
+    public void invoice(UUID owner,String payment,BigDecimal amount,UUID invoice) {
+        String type=jdbc.queryForObject("SELECT invoice_type FROM rent_invoices WHERE id=?",String.class,invoice);
+        if ("RENT".equals(type)) {
+            rent(owner,payment,amount);
+        } else if ("ELECTRICITY".equals(type)) {
+            entry(owner,null,"rent:"+payment,"ELECTRICITY_RECEIVED",amount,true);
+        } else {
+            throw new IllegalStateException("Unknown invoice type");
+        }
+    }
     public void refund(UUID owner,UUID booking,UUID refund,BigDecimal amount) {
         entry(owner,booking,"refund:"+refund,"CUSTOMER_REFUND",amount.negate(),true);
         if (booking!=null && Boolean.TRUE.equals(jdbc.queryForObject("SELECT checked_in_at IS NULL FROM bookings WHERE id=?",Boolean.class,booking))) {

@@ -43,7 +43,9 @@ class FirebaseConfiguration {
 @ConditionalOnProperty(name="pgconnect.firebase.enabled", havingValue="true")
 class FirebaseIdentity {
     private static final Logger log=LoggerFactory.getLogger(FirebaseIdentity.class);
-    record Identity(String uid, String phone) {}
+    record Identity(String uid, String phone, long authenticatedAt) {
+        Identity(String uid,String phone) { this(uid,phone,0); }
+    }
     private static final Set<AuthErrorCode> INVALID_TOKENS=Set.of(
             AuthErrorCode.INVALID_ID_TOKEN, AuthErrorCode.EXPIRED_ID_TOKEN, AuthErrorCode.REVOKED_ID_TOKEN,
             AuthErrorCode.USER_DISABLED, AuthErrorCode.USER_NOT_FOUND, AuthErrorCode.TENANT_ID_MISMATCH);
@@ -57,11 +59,13 @@ class FirebaseIdentity {
             FirebaseToken decoded=auth.verifyIdToken(token,true);
             Object phone=decoded.getClaims().get("phone_number");
             Object firebase=decoded.getClaims().get("firebase");
+            Object authTime=decoded.getClaims().get("auth_time");
             if (!(phone instanceof String number) || !number.matches("\\+[1-9][0-9]{7,14}")
                     || !(firebase instanceof Map<?,?> claims) || !"phone".equals(claims.get("sign_in_provider"))
+                    || !(authTime instanceof Number time) || time.longValue()<=0
                     || decoded.getUid().isBlank() || decoded.getUid().length()>128)
                 throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Phone authentication required");
-            return new Identity(decoded.getUid(),number);
+            return new Identity(decoded.getUid(),number,time.longValue());
         } catch (FirebaseAuthException e) {
             if (e.getAuthErrorCode()!=null && INVALID_TOKENS.contains(e.getAuthErrorCode()))
                 throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Invalid or expired authentication",e);

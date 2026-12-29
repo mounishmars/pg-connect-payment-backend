@@ -49,6 +49,6 @@ public class StripePaymentProcessor {
     transactions.save(new PaymentTransaction(UUID.randomUUID(), order.getId(), intent.getId(), received, null, OffsetDateTime.now()));
     invoice.applyPayment(received);
     order.markPaid();
-    ledger.rent(invoice.getOwnerId(),intent.getId(),received);
+    ledger.invoice(invoice.getOwnerId(),intent.getId(),received,invoice.getId());
   }
 }

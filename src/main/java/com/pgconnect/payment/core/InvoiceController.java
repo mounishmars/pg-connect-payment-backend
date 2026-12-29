@@ -49,7 +49,10 @@ public class InvoiceController {
     private List<Map<String,Object>> list(String column,UUID id) {
         return jdbc.queryForList("""
                 SELECT id,invoice_number AS "invoiceNumber",tenant_user_id AS "tenantId",property_id AS "propertyId",
-                  currency,total_amount AS "totalAmount",amount_paid AS "amountPaid",total_amount-amount_paid AS balance,
+                  currency,invoice_type AS "invoiceType",electricity_billing_month AS "billingMonth",
+                  (SELECT name FROM rooms WHERE id=rent_invoices.electricity_room_id) AS "roomName",
+                  (SELECT name FROM properties WHERE id=rent_invoices.property_id) AS "propertyName",
+                  total_amount AS "totalAmount",amount_paid AS "amountPaid",total_amount-amount_paid AS balance,
                   due_date AS "dueDate",status,
                   (SELECT id FROM marketplace_checkouts c WHERE c.invoice_id=rent_invoices.id AND c.status IN ('CREATING','OPEN') LIMIT 1) AS "checkoutId",
                   (SELECT id FROM marketplace_checkouts c WHERE c.invoice_id=rent_invoices.id AND c.status='PAID' ORDER BY created_at DESC,id DESC LIMIT 1) AS "paymentCheckoutId"
@@ -70,7 +73,7 @@ public class InvoiceController {
                     WHERE p.owner_id=? AND p.active AND r.active AND b.active AND NOT EXISTS
                       (SELECT 1 FROM bookings bk WHERE bk.bed_id=b.id AND (bk.status='APPROVED' OR (bk.status='PAYMENT_PENDING' AND bk.hold_expires_at>now())))) AS "vacantBeds",
                   (SELECT COALESCE(sum(total_amount-amount_paid),0) FROM rent_invoices
-                    WHERE owner_id=? AND status IN ('UNPAID','PARTIALLY_PAID')) AS "rentDue"
+                    WHERE owner_id=? AND invoice_type='RENT' AND status IN ('UNPAID','PARTIALLY_PAID')) AS "rentDue"
                 """,owner,owner,owner,owner);
     }
 }

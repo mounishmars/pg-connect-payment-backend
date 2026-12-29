@@ -53,8 +53,20 @@ public class OperationsJobs {
                   CASE WHEN i.due_date<(now() AT TIME ZONE 'Asia/Kolkata')::date THEN 'Your rent invoice is overdue.'
                   ELSE 'Your rent invoice is due soon.' END||' Open Invoices to see the balance and due date.',i.id
                 FROM rent_invoices i JOIN users u ON u.id=i.tenant_user_id AND u.deleted_at IS NULL
-                WHERE i.status IN ('UNPAID','PARTIALLY_PAID') AND i.amount_paid<i.total_amount
+                WHERE i.invoice_type='RENT' AND i.status IN ('UNPAID','PARTIALLY_PAID') AND i.amount_paid<i.total_amount
                   AND i.due_date<=(now() AT TIME ZONE 'Asia/Kolkata')::date+3
+                ON CONFLICT(user_id,event_key) DO NOTHING
+                """);
+        jdbc.update("""
+                INSERT INTO notifications(user_id,event_key,kind,title,body,resource_id)
+                SELECT i.tenant_user_id,'electricity-reminder:'||i.id||':'||(now() AT TIME ZONE 'Asia/Kolkata')::date,
+                  'ELECTRICITY','Electricity bill reminder',
+                  CASE WHEN i.due_date=(now() AT TIME ZONE 'Asia/Kolkata')::date
+                    THEN 'Your electricity bill is due today.' ELSE 'Your electricity bill is due in three days.' END
+                    ||' Open Invoices for details.',i.id
+                FROM rent_invoices i JOIN users u ON u.id=i.tenant_user_id AND u.deleted_at IS NULL
+                WHERE i.invoice_type='ELECTRICITY' AND i.status IN ('UNPAID','PARTIALLY_PAID') AND i.amount_paid<i.total_amount
+                  AND i.due_date IN ((now() AT TIME ZONE 'Asia/Kolkata')::date,(now() AT TIME ZONE 'Asia/Kolkata')::date+3)
                 ON CONFLICT(user_id,event_key) DO NOTHING
                 """);
     }

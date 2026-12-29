@@ -247,6 +247,31 @@ including the foreground banner, background system notification and tap-to-inbox
 navigation. Normal terminated-process delivery, physical phones and iOS/APNs
 remain separate validation requirements.
 
+## Monthly electricity bills
+
+The electricity APIs support one bill per room and calendar month. An owner
+can invite an existing user by phone to manage electricity bills for a specific
+property; the invitee must accept, and access can be revoked. Access checks are
+property-scoped and do not grant other owner permissions.
+
+The operator supplies all residents' actual inclusive occupancy dates for each
+bill, as historical actual checkout dates are not reliably recorded. Unlinked
+walk-ins cannot be billed online and block publication when listed. The
+operator must confirm the complete roster; the system cannot independently
+verify that residents were omitted. Daily costs are split among occupants and
+normalized across occupied days to distribute the entire bill. The suggested
+shares are rounded deterministically to paise; final custom shares must sum to
+the total. Manual totals and meter readings with rates are supported.
+
+Publishing creates a separate electricity invoice for each positive share and
+an inbox notification for each resident. Zero shares have no invoice. Unpaid
+reminders run three days before and on the due date; push uses the existing
+opt-in configuration. Both test payment integrations credit electricity
+payments without the 5% rent commission. Bills cannot be edited once a
+payment or any payment session exists, including a cancelled session, because
+an external payment might still arrive. Test gateways and simulated settlements
+remain test-only; no live payment or payout is enabled by this feature.
+
 ## Local setup
 
 Requires Java 21+, Maven, and PostgreSQL 15+. Create a dedicated database and
@@ -301,12 +326,183 @@ Owner/admin access still comes only from the backend database.
 `POST /api/v1/auth/logout` revokes Firebase refresh tokens for **all devices**.
 Firebase token checks require connectivity to Google; outages fail closed.
 
+### Administrator authenticator (Firebase mode)
+
+Administrators must additionally enroll a TOTP authenticator before using
+admin APIs. This is application-managed TOTP, not Firebase's paid MFA.
+Customers and owners continue to use phone sign-in. Development OTP mode
+retains its existing local-only admin behavior.
+
+Configure `ADMIN_MFA_KEY_FILE` as an absolute path to a separate, persistent
+32-byte random key file readable only by the service user (mode `0600`). Do
+not reuse the owner-document key. Store and back up this key securely outside
+the repository; losing it prevents existing authenticators from being
+verified. Never overwrite a key in use. Back up the database and verify the
+backup before applying migration V13.
+
+For a new local test installation, create the key only if it does not already
+exist, in a private directory:
+
+```bash
+mkdir -p -m 700 "$HOME/.pgconnect"
+(umask 077; set -C; head -c 32 /dev/urandom > "$HOME/.pgconnect/admin-mfa.key")
+export ADMIN_MFA_KEY_FILE="$HOME/.pgconnect/admin-mfa.key"
+```
+
+Back up this key securely before enrolling anyone. Production should use
+appropriately managed secrets and a documented recovery process.
+
+Only a trusted operator may enroll or reset an existing Firebase administrator.
+Verify the person's identity and admin authorization out of band first. With
+the intended database selected via standard `PGHOST`, `PGPORT`, `PGDATABASE`
+and `PGUSER` settings, run:
+
+```bash
+psql -X -v admin_id=EXISTING_ADMIN_UUID -f scripts/issue-admin-mfa-setup.sql
+```
+
+The script resets the existing factor and revokes its admin sessions, then
+prints a one-time setup code that expires after 15 minutes. Its database value
+is stored only as a hash. Do not copy the code into chat, command arguments,
+logs, tickets or screenshots. Transfer it directly through a verified secure
+channel, and treat terminal scrollback as sensitive. The administrator signs
+in to the separate admin app with their Firebase phone account, enters this code,
+adds the displayed secret manually to their authenticator, and confirms with
+its six-digit code. If setup is interrupted, they can confirm with the added
+authenticator; if the secret was lost, an operator must verify identity and
+issue a new code. This reset procedure is also the manual recovery process.
+
+Successful verification gives an eight-hour admin session stored securely on
+the device and bound to the Firebase sign-in. A new Firebase sign-in, expiry,
+logout, account deletion, or operator reset requires verification again.
+Codes are single-use; five failed attempts lock verification for 15 minutes.
+If an open workspace session expires, return to its main screen and use
+**Recheck** to verify again. The operator/database access must be tightly restricted and separately
+audited. Never log the setup secret, codes or session headers.
+
+This is not production-ready: HTTPS, protected key management and backup,
+device and database security, trusted enrollment/recovery, abuse monitoring,
+distributed rate limiting and an independent security review are required.
+Phone sign-in remains exposed to SIM swap and number reassignment risks.
+
 This integration is not yet a production security review. Configure HTTPS,
 abuse/rate limits, account recovery and phone-number reassignment procedures,
 admin access controls, monitoring, backups and secrets management before
 deployment. Phone authentication depends on Firebase availability and SMS
 pricing/quotas. Firebase phone sign-in sends phone numbers to Google for abuse
 prevention; review consent and privacy requirements before launch.
+
+## Owner verification (local prototype)
+
+Anyone signed in can apply through the separate owner app; no invitation is
+required. The admin app reviews applications and, in Firebase mode, requires
+administrator MFA. The customer app no longer includes the owner workspace.
+Existing owners retain their owner access, subject to owner MFA in Firebase
+mode. Back up and verify the database before applying V15 and deploy matching
+backend and app versions together.
+
+New owner applicants and existing owners seeking to create new properties must
+submit a PG name and address, one business registration document and one
+property-authority document. An administrator reviews the documents and
+approves or rejects the application. Existing owners retain access to their
+current operations while awaiting verification. A rejected applicant can
+resubmit 24 hours after rejection. The accepted categories are platform policy,
+not legal advice.
+
+After approval, Firebase owners sign in again and enroll an authenticator;
+the first enrollment requires a Firebase sign-in within five minutes. Owner
+sessions expire after eight hours and are bound to that sign-in. An admin can
+reset a lost authenticator only after independently verifying the owner's
+identity; reset revokes existing owner sessions and is audited. Store a separate,
+private 32-byte random key in `OWNER_MFA_KEY_FILE`, backed up securely outside
+the repository. Losing the key prevents verification of existing authenticators.
+Never share keys, setup secrets or session tokens.
+
+The server validates JPEG, PNG and PDF files (maximum 5 MB each), scans them
+with a local ClamAV daemon and stores AES-256-GCM encrypted contents in the
+development database. Malware is rejected; scanner errors or unavailability
+block submission. Only administrators can retrieve documents and access is
+audited. A legacy document is scanned when an admin opens it; both documents
+in the current submission must be clean before approval.
+An antivirus clean result does not guarantee that a document is safe.
+
+For local development, create a private 32-byte random key once, outside the
+repository, and set `OWNER_DOCUMENT_KEY_FILE` to its absolute path. For example:
+
+```sh
+(umask 077; set -C; openssl rand 32 > "$HOME/owner-document.key")
+export OWNER_DOCUMENT_KEY_FILE="$HOME/owner-document.key"
+```
+
+Never replace or lose this key: existing documents and database backups require
+the original key. Keep a separate protected backup of it; never commit it or
+send it with the database backup. This example creates a new key: do not run it
+over an existing key file. The file must be a regular file readable only by its
+owner. Flyway V12 encrypts existing document rows when upgrading; if there are
+legacy documents, the configured key must be available during migration.
+
+Install ClamAV, configure `clamd` to listen on `127.0.0.1:3310` with
+`StreamMaxLength` at least 5 MB and `AlertExceedsMax yes`, and update its
+signature databases using `freshclam` before starting the daemon. The backend
+uses port 3310 by default; `OWNER_DOCUMENT_CLAMD_PORT` changes the port.
+
+The local macOS setup runs `com.pgconnect.clamd` while the user is logged in
+and checks for signature updates hourly via `com.pgconnect.freshclam`. Its
+private configuration, databases, logs and updater are under
+`~/.pgconnect/clamav`; the per-user service definitions are in
+`~/Library/LaunchAgents`. The updater is installed from
+`scripts/update-owner-document-signatures.sh` and asks `clamd` to reload
+changed databases. If changing the repository script, update the installed copy
+too. These services do not operate while the user is logged out or the Mac is
+asleep. They are local machine setup, not production deployment infrastructure.
+
+After a successful `freshclam` check, the updater atomically records its time
+and the daily database version in `~/.pgconnect/clamav/update-status`. Set
+`OWNER_DOCUMENT_CLAMD_STATUS_FILE` if using a different location. In the dev
+profile this path is the default. Uploads and legacy-document scans fail closed
+if this file is missing or invalid, the last successful check is over 48 hours
+old, the scanner is unavailable, or its loaded daily version differs from the
+last successfully checked version. The version check covers the daily database;
+it does not independently verify which main or bytecode databases are loaded.
+The scanner's clean verdict is not a guarantee of safety.
+
+An authenticated administrator can check
+`GET /api/v1/admin/owner-document-scanner/health`: it returns HTTP 200 when
+ready or 503 with a reason when unavailable. This check does not change overall
+application health. For local troubleshooting, inspect the service status and
+logs:
+
+```sh
+launchctl print "gui/$(id -u)/com.pgconnect.clamd"
+launchctl print "gui/$(id -u)/com.pgconnect.freshclam"
+tail -n 50 "$HOME/.pgconnect/clamav/logs/freshclam.log"
+tail -n 50 "$HOME/.pgconnect/clamav/logs/freshclam-error.log"
+```
+
+Updater failures preserve the previous successful-check time rather than
+resetting the 48-hour limit. This setup has no external alerting or log
+rotation. Production needs independently monitored updates, alerting, protected
+configuration and temporary files, and a deployment-specific scanner service.
+
+All submission versions remain stored without timed deletion; approved account
+deletion removes the document rows. Database backups, PostgreSQL WAL and old
+database pages can retain prior plaintext or deleted data. Local scanner
+temporary files, OS swap and other transient copies may contain plaintext;
+encryption of database contents does not erase or protect those copies.
+
+**This is a local-development prototype, not production document storage.**
+The upload and download endpoints are disabled outside the `dev` profile,
+except for an explicitly enabled localhost-only Firebase test mode. For fictional
+local tests only, set `PGCONNECT_LOCAL_FIREBASE_DOCUMENT_TESTS=true`,
+`server.address=127.0.0.1`, and
+`spring.servlet.multipart.file-size-threshold=11MB` in Firebase mode, in
+addition to the document key and scanner configuration below. The setting does
+not make document handling production-ready.
+Use fictional documents only. Before accepting real documents, implement
+production key management, protected storage, backups and temporary files,
+operational malware scanning, access controls and monitoring, a legally
+reviewed retention/deletion policy, HTTPS, and a production security review.
+Do not expose the dev profile.
 
 ## Swagger UI
 
@@ -477,7 +673,8 @@ must use a disposable database:
 ```bash
 PGCONNECT_INTEGRATION_TESTS=true \
 DB_URL=jdbc:postgresql://localhost:5432/pgconnect_test \
-DB_USERNAME=your_test_user DB_PASSWORD=your_test_password mvn test
+DB_USERNAME=your_test_user DB_PASSWORD=your_test_password \
+SPRING_SQL_INIT_MODE=never SPRING_JPA_DEFER_DATASOURCE_INITIALIZATION=false mvn test
 ```
 
 The tests exercise development OTP, authorization, owner approval, bookings,

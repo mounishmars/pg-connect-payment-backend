@@ -21,8 +21,8 @@ class FirebaseIdentityTest {
         when(auth.verifyIdToken("valid",true)).thenReturn(token);
         when(token.getUid()).thenReturn("uid-1");
         when(token.getClaims()).thenReturn(Map.of(
-                "phone_number","+919000000001","firebase",Map.of("sign_in_provider","phone")));
-        assertEquals(new FirebaseIdentity.Identity("uid-1","+919000000001"),identity.verify("valid"));
+                "phone_number","+919000000001","auth_time",123L,"firebase",Map.of("sign_in_provider","phone")));
+        assertEquals(new FirebaseIdentity.Identity("uid-1","+919000000001",123L),identity.verify("valid"));
         verify(auth).verifyIdToken("valid",true);
         when(token.getClaims()).thenReturn(Map.of(
                 "phone_number","+919000000001","firebase",Map.of("sign_in_provider","password")));
