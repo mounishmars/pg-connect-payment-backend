@@ -23,8 +23,28 @@ class AdminMfaService {
     private final TransactionTemplate transactions;
     private final String keyFile;
 
-    record State(byte[] secret,boolean confirmed,long lastStep,String enrollmentHash,
-                 boolean enrollmentValid,int failures,boolean locked,boolean lockExpired) {}
+    private static final class State {
+        final byte[] secret;
+        final boolean confirmed;
+        final long lastStep;
+        final String enrollmentHash;
+        final boolean enrollmentValid;
+        final int failures;
+        final boolean locked;
+        final boolean lockExpired;
+
+        State(byte[] secret,boolean confirmed,long lastStep,String enrollmentHash,
+              boolean enrollmentValid,int failures,boolean locked,boolean lockExpired) {
+            this.secret=secret;
+            this.confirmed=confirmed;
+            this.lastStep=lastStep;
+            this.enrollmentHash=enrollmentHash;
+            this.enrollmentValid=enrollmentValid;
+            this.failures=failures;
+            this.locked=locked;
+            this.lockExpired=lockExpired;
+        }
+    }
     record Result(HttpStatus status,String message,Map<String,Object> body) {
         static Result ok(Map<String,Object> body) { return new Result(HttpStatus.OK,null,body); }
         static Result fail(HttpStatus status,String message) { return new Result(status,message,null); }
@@ -49,11 +69,11 @@ class AdminMfaService {
         SecureValueCipher cipher=cipher();
         Result result=transactions.execute(status -> {
             State state=lock(user);
-            if (state==null || state.confirmed() || !state.enrollmentValid() || state.enrollmentHash()==null)
+            if (state==null || state.confirmed || !state.enrollmentValid || state.enrollmentHash==null)
                 return Result.fail(HttpStatus.FORBIDDEN,"A valid operator setup code is required");
-            if (state.locked()) return Result.fail(HttpStatus.TOO_MANY_REQUESTS,"Too many attempts; try again later");
+            if (state.locked) return Result.fail(HttpStatus.TOO_MANY_REQUESTS,"Too many attempts; try again later");
             if (!MessageDigest.isEqual(Tokens.hash(code).getBytes(StandardCharsets.US_ASCII),
-                    state.enrollmentHash().getBytes(StandardCharsets.US_ASCII))) return failed(user,state.failures());
+                    state.enrollmentHash.getBytes(StandardCharsets.US_ASCII))) return failed(user,state.failures);
             byte[] secret=AuthenticatorCodes.newSecret();
             final byte[] encrypted;
             try {
@@ -75,18 +95,18 @@ class AdminMfaService {
         SecureValueCipher cipher=cipher();
         Result result=transactions.execute(status -> {
             State state=lock(user);
-            if (state==null || state.secret()==null || state.confirmed()==confirming)
+            if (state==null || state.secret==null || state.confirmed==confirming)
                 return Result.fail(HttpStatus.CONFLICT,confirming ? "Authenticator setup is not pending" : "Authenticator setup is required");
-            if (state.locked()) return Result.fail(HttpStatus.TOO_MANY_REQUESTS,"Too many attempts; try again later");
+            if (state.locked) return Result.fail(HttpStatus.TOO_MANY_REQUESTS,"Too many attempts; try again later");
             final byte[] secret;
             try {
-                secret=cipher.decrypt(aad(user),state.secret());
+                secret=cipher.decrypt(aad(user),state.secret);
             } catch (GeneralSecurityException e) {
                 LOG.error("Admin authenticator decryption failed",e);
                 throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Authenticator verification unavailable",e);
             }
-            long step=matchingStep(secret,code,state.lastStep());
-            if (step<0) return failed(user,state.failures());
+            long step=matchingStep(secret,code,state.lastStep);
+            if (step<0) return failed(user,state.failures);
             jdbc.update("""
                     UPDATE admin_mfa SET confirmed=true,last_used_step=?,failed_attempts=0,locked_until=NULL WHERE user_id=?
                     """,step,user);
@@ -114,10 +134,10 @@ class AdminMfaService {
                 rs.getBoolean(5),rs.getInt(6),rs.getBoolean(7),rs.getBoolean(8)),user);
         if (rows.isEmpty()) return null;
         State state=rows.get(0);
-        if (!state.lockExpired()) return state;
+        if (!state.lockExpired) return state;
         jdbc.update("UPDATE admin_mfa SET failed_attempts=0,locked_until=NULL WHERE user_id=?",user);
-        return new State(state.secret(),state.confirmed(),state.lastStep(),state.enrollmentHash(),
-                state.enrollmentValid(),0,false,false);
+        return new State(state.secret,state.confirmed,state.lastStep,state.enrollmentHash,
+                state.enrollmentValid,0,false,false);
     }
 
     private Result failed(UUID user,int previousFailures) {

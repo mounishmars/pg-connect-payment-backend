@@ -23,7 +23,23 @@ class OwnerMfaService {
     private final TransactionTemplate transactions;
     private final String keyFile;
 
-    record State(byte[] secret,boolean confirmed,long lastStep,int failures,boolean locked,boolean lockExpired) {}
+    private static final class State {
+        final byte[] secret;
+        final boolean confirmed;
+        final long lastStep;
+        final int failures;
+        final boolean locked;
+        final boolean lockExpired;
+
+        State(byte[] secret,boolean confirmed,long lastStep,int failures,boolean locked,boolean lockExpired) {
+            this.secret=secret;
+            this.confirmed=confirmed;
+            this.lastStep=lastStep;
+            this.failures=failures;
+            this.locked=locked;
+            this.lockExpired=lockExpired;
+        }
+    }
     record Result(HttpStatus status,String message,Map<String,Object> body) {
         static Result ok(Map<String,Object> body) { return new Result(HttpStatus.OK,null,body); }
         static Result fail(HttpStatus status,String message) { return new Result(status,message,null); }
@@ -69,14 +85,14 @@ class OwnerMfaService {
         Result result=transactions.execute(status -> {
             lockUser(user);
             State state=state(user);
-            if (state==null || state.confirmed()==confirming)
+            if (state==null || state.confirmed==confirming)
                 return Result.fail(HttpStatus.CONFLICT,confirming ? "Authenticator setup is not pending" : "Authenticator setup is required");
-            if (state.locked()) return Result.fail(HttpStatus.TOO_MANY_REQUESTS,"Too many attempts; try again later");
-            int failures=state.lockExpired() ? 0 : state.failures();
+            if (state.locked) return Result.fail(HttpStatus.TOO_MANY_REQUESTS,"Too many attempts; try again later");
+            int failures=state.lockExpired ? 0 : state.failures;
             final long step;
             try {
-                byte[] secret=cipher.decrypt(aad(user),state.secret());
-                step=AuthenticatorCodes.matchingStep(secret,code,state.lastStep());
+                byte[] secret=cipher.decrypt(aad(user),state.secret);
+                step=AuthenticatorCodes.matchingStep(secret,code,state.lastStep);
             } catch (GeneralSecurityException e) {
                 LOG.error("Owner authenticator verification failed",e);
                 throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Authenticator verification unavailable",e);

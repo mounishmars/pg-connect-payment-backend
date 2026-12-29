@@ -93,7 +93,7 @@ public class OwnerDocumentScanner {
         try (Socket socket=new Socket()) {
             socket.connect(new InetSocketAddress("127.0.0.1",port),2000);
             socket.setSoTimeout(30000);
-            try (var executor=Executors.newVirtualThreadPerTaskExecutor()) {
+            try (var executor=Executors.newSingleThreadExecutor()) {
                 var result=executor.submit(() -> request(socket,content));
                 final String reply;
                 try {

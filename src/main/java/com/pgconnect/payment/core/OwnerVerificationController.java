@@ -57,8 +57,33 @@ public class OwnerVerificationController {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Document storage is available only in the local development profile");
     }
 
-    private record Document(String contentType, byte[] bytes) {}
-    private record StoredDocument(String contentType,byte[] encrypted,int revision,String category,String type,String scanStatus) {}
+    private static final class Document {
+        final String contentType;
+        final byte[] bytes;
+
+        Document(String contentType,byte[] bytes) {
+            this.contentType=contentType;
+            this.bytes=bytes;
+        }
+    }
+
+    private static final class StoredDocument {
+        final String contentType;
+        final byte[] encrypted;
+        final int revision;
+        final String category;
+        final String type;
+        final String scanStatus;
+
+        StoredDocument(String contentType,byte[] encrypted,int revision,String category,String type,String scanStatus) {
+            this.contentType=contentType;
+            this.encrypted=encrypted;
+            this.revision=revision;
+            this.category=category;
+            this.type=type;
+            this.scanStatus=scanStatus;
+        }
+    }
 
     private OwnerDocumentCipher cipher() {
         try {
@@ -124,7 +149,7 @@ public class OwnerVerificationController {
         UUID documentId=UUID.randomUUID();
         final byte[] encrypted;
         try {
-            encrypted=cipher().encrypt(documentId,id,revision,category,type,document.contentType(),document.bytes());
+            encrypted=cipher().encrypt(documentId,id,revision,category,type,document.contentType,document.bytes);
         } catch (GeneralSecurityException e) {
             LOG.error("Owner document encryption failed",e);
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Document encryption is unavailable",e);
@@ -132,7 +157,7 @@ public class OwnerVerificationController {
         jdbc.update("""
                 INSERT INTO owner_verification_documents(id,application_id,revision,category,document_type,content_type,content,encryption_version,scan_status)
                 VALUES (?,?,?,?,?,?,?,1,'CLEAN')
-                """,documentId,id,revision,category,type,document.contentType(),encrypted);
+                """,documentId,id,revision,category,type,document.contentType,encrypted);
     }
 
     @GetMapping("/admin/owner-applications/{id}/documents")
@@ -181,18 +206,18 @@ public class OwnerVerificationController {
         StoredDocument document=rows.get(0);
         final byte[] plaintext;
         try {
-            plaintext=cipher().decrypt(documentId,id,document.revision(),document.category(),document.type(),
-                    document.contentType(),document.encrypted());
+            plaintext=cipher().decrypt(documentId,id,document.revision,document.category,document.type,
+                    document.contentType,document.encrypted);
         } catch (GeneralSecurityException e) {
             LOG.error("Owner document decryption failed",e);
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Document decryption failed",e);
         }
-        if ("UNSCANNED".equals(document.scanStatus())) {
+        if ("UNSCANNED".equals(document.scanStatus)) {
             scanner.scan(plaintext);
             jdbc.update("UPDATE owner_verification_documents SET scan_status='CLEAN' WHERE id=?",documentId);
         }
         jdbc.update("INSERT INTO admin_audit(admin_id,action,resource_id,note) VALUES (?,'OWNER_DOCUMENT_VIEWED',?,'Owner verification document accessed')",admin,documentId);
-        return ResponseEntity.ok().contentType(MediaType.parseMediaType(document.contentType()))
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType(document.contentType))
                 .cacheControl(CacheControl.noStore()).header("X-Content-Type-Options","nosniff")
                 .header("Content-Disposition","attachment").body(plaintext);
     }
