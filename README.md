@@ -429,6 +429,12 @@ development database. Malware is rejected; scanner errors or unavailability
 block submission. Only administrators can retrieve documents and access is
 audited. A legacy document is scanned when an admin opens it; both documents
 in the current submission must be clean before approval.
+The app uploads the business document separately before submitting the
+authority document; requests are limited to 8 MB. One encrypted business
+document draft is retained per user for up to 24 hours, then removed by the
+hourly cleanup job (or on account deletion). If the service is stopped, cleanup
+occurs after it restarts. Older clients sending both files together cannot
+submit a combined request over 8 MB.
 An antivirus clean result does not guarantee that a document is safe.
 
 For local development, create a private 32-byte random key once, outside the

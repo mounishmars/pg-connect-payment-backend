@@ -29,13 +29,15 @@ class OwnerDocumentAvailabilityTest {
                 new OwnerDocumentAvailability(firebase,false,"127.0.0.1",DataSize.ofMegabytes(11)),
                 new OwnerDocumentAvailability(firebase,true,"0.0.0.0",DataSize.ofMegabytes(11)),
                 new OwnerDocumentAvailability(firebase,true,"127.0.0.1",DataSize.ofMegabytes(10))}) {
-            var request=new MockHttpServletRequest("POST","/api/v1/owner-applications");
-            request.setServletPath("/api/v1/owner-applications");
-            var response=new MockHttpServletResponse();
-            var chain=new MockFilterChain();
-            new OwnerDocumentUploadFilter(availability).doFilter(request,response,chain);
-            assertEquals(503,response.getStatus());
-            assertNull(chain.getRequest());
+            for (String path : new String[]{"/api/v1/owner-applications","/api/v1/owner-applications/business-document"}) {
+                var request=new MockHttpServletRequest("POST",path);
+                request.setServletPath(path);
+                var response=new MockHttpServletResponse();
+                var chain=new MockFilterChain();
+                new OwnerDocumentUploadFilter(availability).doFilter(request,response,chain);
+                assertEquals(503,response.getStatus());
+                assertNull(chain.getRequest());
+            }
         }
     }
 }

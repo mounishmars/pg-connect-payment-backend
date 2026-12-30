@@ -255,6 +255,7 @@ public class OperationsController {
             jdbc.update("UPDATE support_tickets SET subject='Deleted account',status='RESOLVED' WHERE user_id=?",user);
             jdbc.update("UPDATE account_deletion_requests SET reason='[Removed on account deletion]',review_note='Account anonymized; required records retained' WHERE user_id=?",user);
             jdbc.update("UPDATE owner_profiles SET display_name='Deleted owner' WHERE user_id=?",user);
+            jdbc.update("DELETE FROM owner_document_drafts WHERE user_id=?",user);
             jdbc.update("DELETE FROM owner_verification_documents WHERE application_id IN (SELECT id FROM owner_applications WHERE user_id=?)",user);
             jdbc.update("""
                     UPDATE owner_applications SET display_name='Deleted account',status='REJECTED',

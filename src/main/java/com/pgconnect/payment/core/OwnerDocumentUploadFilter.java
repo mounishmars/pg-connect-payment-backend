@@ -23,7 +23,8 @@ public class OwnerDocumentUploadFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        if ("POST".equals(request.getMethod()) && "/api/v1/owner-applications".equals(request.getServletPath())
+        if ("POST".equals(request.getMethod()) && ("/api/v1/owner-applications".equals(request.getServletPath())
+                || "/api/v1/owner-applications/business-document".equals(request.getServletPath()))
                 && !availability.available()) {
             response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE,"Document storage is available only in local development");
             return;

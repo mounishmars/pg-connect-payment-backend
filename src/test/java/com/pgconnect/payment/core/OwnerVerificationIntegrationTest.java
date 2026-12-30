@@ -55,6 +55,7 @@ class OwnerVerificationIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
     @Autowired DataSource dataSource;
+    @Autowired OwnerVerificationController verification;
     @MockitoBean OwnerDocumentScanner scanner;
 
     @DynamicPropertySource
@@ -97,6 +98,63 @@ class OwnerVerificationIntegrationTest {
                 .param("businessType","TRADE_LICENCE").param("authorityType","LEASE")
                 .header("Authorization","Bearer "+token);
         return request;
+    }
+
+    private String stageBusiness(String token,byte[] business) throws Exception {
+        String response=mvc.perform(multipart("/api/v1/owner-applications/business-document")
+                .file(new MockMultipartFile("businessDocument","business.png","image/png",business))
+                .param("businessType","TRADE_LICENCE").header("Authorization","Bearer "+token))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return json.readTree(response).get("id").asText();
+    }
+
+    private MockMultipartHttpServletRequestBuilder stagedApplication(String token,String draft,byte[] authority) {
+        return multipart("/api/v1/owner-applications")
+                .file(new MockMultipartFile("authorityDocument","authority.pdf","application/pdf",authority))
+                .param("displayName","Test Owner").param("propertyName","Test PG").param("propertyAddress","Test address")
+                .param("businessType","TRADE_LICENCE").param("authorityType","LEASE")
+                .param("stagedBusinessDocumentId",draft).header("Authorization","Bearer "+token);
+    }
+
+    @Test
+    void stagedBusinessDocumentIsEncryptedScopedAndConsumedOnSuccessfulSubmission() throws Exception {
+        JsonNode applicant=signIn("+919100100081"), other=signIn("+919100100082");
+        String token=applicant.get("accessToken").asText(), otherToken=other.get("accessToken").asText();
+        UUID user=UUID.fromString(applicant.get("userId").asText());
+        byte[] business=image();
+        String draft=stageBusiness(token,business);
+        byte[] stored=jdbc.queryForObject("SELECT content FROM owner_document_drafts WHERE user_id=?",byte[].class,user);
+        assertFalse(Arrays.equals(business,stored));
+        mvc.perform(stagedApplication(otherToken,draft,pdf())).andExpect(status().isBadRequest());
+        mvc.perform(stagedApplication(token,draft,"%PDF-broken".getBytes(StandardCharsets.US_ASCII)))
+                .andExpect(status().isBadRequest());
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM owner_document_drafts WHERE user_id=?",Integer.class,user));
+        String submitted=mvc.perform(stagedApplication(token,draft,pdf())).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        UUID applicationId=UUID.fromString(json.readTree(submitted).get("id").asText());
+        assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM owner_verification_documents WHERE application_id=?",
+                Integer.class,applicationId));
+        UUID documentId=jdbc.queryForObject("SELECT id FROM owner_verification_documents WHERE application_id=? AND category='BUSINESS'",
+                UUID.class,applicationId);
+        jdbc.update("UPDATE users SET is_admin=true WHERE id=?",UUID.fromString(other.get("userId").asText()));
+        mvc.perform(get("/api/v1/admin/owner-applications/"+applicationId+"/documents/"+documentId)
+                .header("Authorization","Bearer "+otherToken)).andExpect(status().isOk()).andExpect(content().bytes(business));
+        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM owner_document_drafts WHERE user_id=?",Integer.class,user));
+        mvc.perform(stagedApplication(token,draft,pdf())).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void stagedDocumentsReplaceEarlierDraftsAndExpire() throws Exception {
+        JsonNode applicant=signIn("+919100100083");
+        String token=applicant.get("accessToken").asText();
+        UUID user=UUID.fromString(applicant.get("userId").asText());
+        String oldDraft=stageBusiness(token,image());
+        String draft=stageBusiness(token,image());
+        mvc.perform(stagedApplication(token,oldDraft,pdf())).andExpect(status().isBadRequest());
+        jdbc.update("UPDATE owner_document_drafts SET created_at=now()-interval '25 hours' WHERE user_id=?",user);
+        mvc.perform(stagedApplication(token,draft,pdf())).andExpect(status().isBadRequest());
+        verification.deleteExpiredDrafts();
+        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM owner_document_drafts WHERE user_id=?",Integer.class,user));
     }
 
     @Test
@@ -207,7 +265,7 @@ class OwnerVerificationIntegrationTest {
         var availability=new OwnerDocumentAvailability(environment,false,"127.0.0.1",DataSize.ofMegabytes(11));
         var controller=new OwnerVerificationController(jdbc,null,availability,scanner,TestOwnerDocumentKey.file());
         var error=assertThrows(org.springframework.web.server.ResponseStatusException.class,
-                () -> controller.submit(null,null,null,null,null,null,null,null));
+                () -> controller.submit(null,null,null,null,null,null,null,null,null));
         assertEquals(503,error.getStatusCode().value());
     }
 
@@ -345,10 +403,13 @@ class OwnerVerificationIntegrationTest {
         String submitted=mvc.perform(application(token,image(),pdf())).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         UUID id=UUID.fromString(json.readTree(submitted).get("id").asText());
+        UUID user=UUID.fromString(applicant.get("userId").asText());
+        stageBusiness(token,image());
         String deletion=postJson("/api/v1/account/deletion",token,Map.of("reason","Test")).get("id").asText();
         postJson("/api/v1/admin/account-deletions/"+deletion+"/review",adminToken,
                 Map.of("decision","APPROVE","note","Approved"));
         assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM owner_verification_documents WHERE application_id=?",Integer.class,id));
+        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM owner_document_drafts WHERE user_id=?",Integer.class,user));
         assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM owner_applications WHERE id=? AND (property_name IS NOT NULL OR property_address IS NOT NULL OR verification_approved)",Integer.class,id));
     }
 }

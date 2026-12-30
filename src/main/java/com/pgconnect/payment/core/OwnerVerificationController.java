@@ -13,6 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -85,6 +86,16 @@ public class OwnerVerificationController {
         }
     }
 
+    private static final class DraftDocument {
+        final String contentType;
+        final byte[] encrypted;
+
+        DraftDocument(String contentType,byte[] encrypted) {
+            this.contentType=contentType;
+            this.encrypted=encrypted;
+        }
+    }
+
     private OwnerDocumentCipher cipher() {
         try {
             return OwnerDocumentCipher.fromKeyFile(keyFile);
@@ -111,6 +122,60 @@ public class OwnerVerificationController {
         return new Document(PropertyPhotoController.validateImage(bytes),bytes);
     }
 
+    @PostMapping(value="/owner-applications/business-document", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Transactional
+    public Map<String,Object> stageBusinessDocument(@AuthenticationPrincipal UUID user,
+            @RequestParam String businessType, @RequestPart MultipartFile businessDocument) throws IOException {
+        developmentOnly();
+        lockUser(user);
+        if (!BUSINESS_TYPES.contains(businessType))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose valid document types");
+        Document document=validate(businessDocument);
+        UUID draftId=UUID.randomUUID();
+        final byte[] encrypted;
+        try {
+            encrypted=cipher().encrypt(draftId,user,1,"DRAFT_BUSINESS",businessType,document.contentType,document.bytes);
+        } catch (GeneralSecurityException e) {
+            LOG.error("Owner document draft encryption failed",e);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Document encryption is unavailable",e);
+        }
+        jdbc.update("""
+                INSERT INTO owner_document_drafts(user_id,id,document_type,content_type,content)
+                VALUES (?,?,?,?,?)
+                ON CONFLICT(user_id) DO UPDATE SET id=EXCLUDED.id,document_type=EXCLUDED.document_type,
+                  content_type=EXCLUDED.content_type,content=EXCLUDED.content,created_at=now()
+                """,user,draftId,businessType,document.contentType,encrypted);
+        return Map.of("id",draftId);
+    }
+
+    @Scheduled(fixedDelay=3600000,initialDelay=60000)
+    public void deleteExpiredDrafts() {
+        jdbc.update("DELETE FROM owner_document_drafts WHERE created_at<now()-interval '24 hours'");
+    }
+
+    private void lockUser(UUID user) {
+        if (jdbc.queryForList("SELECT id FROM users WHERE id=? AND deleted_at IS NULL FOR UPDATE",UUID.class,user).isEmpty())
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Account not found");
+    }
+
+    private Document stagedBusinessDocument(UUID user,UUID draftId,String businessType) {
+        var drafts=jdbc.query("""
+                SELECT content_type,content FROM owner_document_drafts
+                WHERE id=? AND user_id=? AND document_type=? AND created_at>=now()-interval '24 hours'
+                FOR UPDATE
+                """,(rs,row)->new DraftDocument(rs.getString(1),rs.getBytes(2)),draftId,user,businessType);
+        if (drafts.isEmpty())
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Business document is missing or expired. Please upload it again.");
+        DraftDocument draft=drafts.get(0);
+        try {
+            return new Document(draft.contentType,cipher().decrypt(
+                    draftId,user,1,"DRAFT_BUSINESS",businessType,draft.contentType,draft.encrypted));
+        } catch (GeneralSecurityException e) {
+            LOG.error("Owner document draft decryption failed",e);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Document decryption failed",e);
+        }
+    }
+
     @PostMapping(value="/owner-applications", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
     @Transactional
     public Map<String,Object> submit(@AuthenticationPrincipal UUID user,
@@ -118,13 +183,18 @@ public class OwnerVerificationController {
             @RequestParam @NotBlank @Size(max=150) String propertyName,
             @RequestParam @NotBlank @Size(max=1000) String propertyAddress,
             @RequestParam String businessType, @RequestParam String authorityType,
-            @RequestPart MultipartFile businessDocument, @RequestPart MultipartFile authorityDocument) throws IOException {
+            @RequestPart(required=false) MultipartFile businessDocument,
+            @RequestParam(required=false) UUID stagedBusinessDocumentId,
+            @RequestPart MultipartFile authorityDocument) throws IOException {
         developmentOnly();
-        if (jdbc.queryForList("SELECT id FROM users WHERE id=? AND deleted_at IS NULL FOR UPDATE",UUID.class,user).isEmpty())
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Account not found");
+        lockUser(user);
         if (!BUSINESS_TYPES.contains(businessType) || !AUTHORITY_TYPES.contains(authorityType))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose valid document types");
-        Document business=validate(businessDocument), authority=validate(authorityDocument);
+        if ((businessDocument==null)==(stagedBusinessDocumentId==null))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Provide one business document.");
+        Document business=businessDocument==null ? stagedBusinessDocument(user,stagedBusinessDocumentId,businessType)
+                : validate(businessDocument);
+        Document authority=validate(authorityDocument);
         List<Map<String,Object>> rows=jdbc.queryForList("""
                 INSERT INTO owner_applications(user_id,display_name,property_name,property_address,verification_revision)
                 VALUES (?,?,?,?,1)
@@ -142,6 +212,7 @@ public class OwnerVerificationController {
         int revision=((Number)application.get("revision")).intValue();
         save(id,revision,"BUSINESS",businessType,business);
         save(id,revision,"AUTHORITY",authorityType,authority);
+        jdbc.update("DELETE FROM owner_document_drafts WHERE user_id=?",user);
         return Map.of("id",id,"status","PENDING");
     }
 
