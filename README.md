@@ -38,6 +38,50 @@ compatibility module for existing integrations. Maven overrides selected managed
 versions for reported findings; recheck them when upgrading dependencies. A new
 FOSSA scan is required to verify remaining findings.
 
+The project owner chose the BSD-3-Clause (EDL 1.0) license alternative for:
+
+- `jakarta.activation:jakarta.activation-api:2.1.4`
+- `jakarta.persistence:jakarta.persistence-api:3.2.0`
+- The six Jakarta Persistence schema files flagged within
+  `org.hibernate.orm:hibernate-core:7.2.26.Final`
+
+The owner also approved BSD-3-Clause for these packages, whose published
+license information identifies that license:
+
+- `jakarta.xml.bind:jakarta.xml.bind-api:4.0.5`
+- `org.glassfish.jaxb:jaxb-runtime:4.0.9`
+- `org.glassfish.jaxb:jaxb-core:4.0.9`
+- `org.glassfish.jaxb:txw2:4.0.9` (also contains public-domain files)
+- `org.eclipse.angus:angus-activation:2.0.3`
+- `com.sun.istack:istack-commons-runtime:4.1.2`
+
+The owner approved resolving conflicting FOSSA metadata for these packages,
+whose published license information identifies Apache-2.0:
+
+- `jakarta.validation:jakarta.validation-api:3.1.1`
+- `jakarta.inject:jakarta.inject-api:2.0.1`
+
+Include the applicable Apache license and notices when distributing binaries.
+
+The owner approved project- and version-specific EPL-2.0 policy exceptions for:
+
+- `org.aspectj:aspectjweaver:1.9.27`
+- `jakarta.annotation:jakarta.annotation-api:3.0.0` (EPL-2.0 alternative)
+
+These are genuine license policy flags, not false positives. Before distributing
+binaries, review and satisfy applicable EPL license, notice and source-availability
+requirements. AspectJ also includes BSD-3-Clause and Apache-1.1 content whose
+obligations require review. Re-review these exceptions on upgrades.
+
+For binary distributions, include the applicable copyright notices, conditions,
+and disclaimers in the accompanying documentation or other materials. The
+Activation, Persistence, XML Binding, JAXB, and Angus JARs contain the license
+text in `META-INF/LICENSE.md`. The istack runtime JAR does not include that
+file, so obtain its applicable notices and license text separately. Preserve the
+Hibernate schemas' copyright notices too. Re-review these decisions on dependency
+upgrades. Hibernate's Apache-2.0 license and other third-party license obligations,
+including JAXB Runtime and TXW2's detected SAX-PD content, still require review.
+
 Spring Boot/PostgreSQL backend for the PG Connect Flutter starter. This is a
 development foundation, **not production-ready software**. The Flutter app
 connects its core login, discovery, booking, invoice and owner workflows to
