@@ -164,8 +164,10 @@ public class MarketplaceService {
     public Map<String,Object> checkout(UUID user,UUID id) {
         Map<String,Object> row=one("""
                 SELECT c.id,c.status,c.amount,c.gateway_order_id AS "gatewayOrderId",c.booking_id AS "bookingId",
-                  c.invoice_id AS "invoiceId",b.status AS "bookingStatus",b.hold_expires_at AS "expiresAt"
-                FROM marketplace_checkouts c LEFT JOIN bookings b ON b.id=c.booking_id WHERE c.id=? AND c.customer_id=?
+                  c.invoice_id AS "invoiceId",i.invoice_type AS "invoiceType",
+                  b.status AS "bookingStatus",b.hold_expires_at AS "expiresAt"
+                FROM marketplace_checkouts c LEFT JOIN bookings b ON b.id=c.booking_id
+                  LEFT JOIN rent_invoices i ON i.id=c.invoice_id WHERE c.id=? AND c.customer_id=?
                 """,id,user);
         row.put("keyId",gateway.enabled() ? gateway.keyId():"");
         row.put("testMode",true);
@@ -217,7 +219,7 @@ public class MarketplaceService {
                             UPDATE rent_invoices SET amount_paid=amount_paid+?,
                               status=CASE WHEN amount_paid+?=total_amount THEN 'PAID' ELSE 'PARTIALLY_PAID' END,updated_at=now() WHERE id=?
                             """,paid,paid,checkout.get("invoice_id"));
-                    ledger.rent(owner,paymentId,paid);
+                    ledger.invoice(owner,paymentId,paid,(UUID)checkout.get("invoice_id"));
                 } else {
                     if (booking!=null) jdbc.update("UPDATE bookings SET status='CANCELLED',updated_at=now() WHERE id=? AND status='PAYMENT_PENDING'",booking);
                     saveRefund(id,new RefundInput(paid,"Payment arrived after checkout became unavailable"),false);
@@ -301,7 +303,9 @@ public class MarketplaceService {
         BigDecimal used=jdbc.queryForObject("SELECT COALESCE(sum(amount),0) FROM marketplace_refunds WHERE checkout_id=? AND status<>'FAILED'",BigDecimal.class,checkout);
         if (body.amount().compareTo(amount(row,"amount").subtract(Objects.requireNonNull(used)))>0) throw conflict("Refund exceeds remaining paid amount");
         UUID id=UUID.randomUUID();
-        BigDecimal commission=ownerDebit && row.get("invoice_id")!=null
+        boolean rentInvoice=row.get("invoice_id")!=null && Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT invoice_type='RENT' FROM rent_invoices WHERE id=?",Boolean.class,row.get("invoice_id")));
+        BigDecimal commission=ownerDebit && rentInvoice
                 ? used.add(body.amount()).multiply(MarketplacePolicy.COMMISSION).setScale(2,java.math.RoundingMode.HALF_UP)
                     .subtract(used.multiply(MarketplacePolicy.COMMISSION).setScale(2,java.math.RoundingMode.HALF_UP))
                 : BigDecimal.ZERO;
@@ -309,7 +313,7 @@ public class MarketplaceService {
         if (ownerDebit) {
             UUID owner=ownerFor(row);
             ledger.refund(owner,(UUID)row.get("booking_id"),id,body.amount());
-            if (row.get("invoice_id")!=null)
+            if (rentInvoice)
                 ledger.entry(owner,null,"refund-commission:"+id,"RENT_COMMISSION_RETURN",commission,true);
         }
         return id;
@@ -337,7 +341,7 @@ public class MarketplaceService {
         UUID refund=tx.execute(status->{
             Map<String,Object> row=one("SELECT * FROM marketplace_checkouts WHERE id=? AND customer_id=? FOR UPDATE",checkout,user);
             if (row.get("booking_id")==null) {
-                if ("PAID".equals(row.get("status"))) throw conflict("Ask the owner to refund a paid rent invoice");
+                if ("PAID".equals(row.get("status"))) throw conflict("Ask the owner to refund a paid invoice");
                 jdbc.update("UPDATE marketplace_checkouts SET status='CANCELLED' WHERE id=?",checkout);
                 return null;
             }
@@ -385,7 +389,7 @@ public class MarketplaceService {
             if ("FAILED".equals(state) && Boolean.TRUE.equals(refund.get("owner_debit"))) {
                 UUID owner=ownerFor(checkout);
                 ledger.refundFailed(owner,(UUID)checkout.get("booking_id"),id,amount(refund,"amount"));
-                if (checkout.get("invoice_id")!=null)
+                if (amount(refund,"commission_return").signum()!=0)
                     ledger.entry(owner,null,"refund-commission-failed:"+id,"COMMISSION_RETURN_REVERSAL",
                             amount(refund,"commission_return").negate(),true);
             }

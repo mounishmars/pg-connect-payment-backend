@@ -1,7 +1,11 @@
 spring:
+  servlet:
+    multipart:
+      file-size-threshold: 11MB
   jpa:
     defer-datasource-initialization: true
   sql:
     init:
       mode: always
       data-locations: classpath:db/dev-sample-data.sql
+OWNER_DOCUMENT_CLAMD_STATUS_FILE: ${user.home}/.pgconnect/clamav/update-status

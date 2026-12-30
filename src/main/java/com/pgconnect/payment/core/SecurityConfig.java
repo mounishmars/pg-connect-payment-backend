@@ -70,8 +70,11 @@ public class SecurityConfig {
                         FirebaseIdentity.Identity verified=identity.verify(token);
                         List<UUID> users=jdbc.queryForList(
                                 "SELECT id FROM users WHERE firebase_uid=? AND phone_number=? AND deleted_at IS NULL",UUID.class,verified.uid(),verified.phone());
-                        if (!users.isEmpty()) SecurityContextHolder.getContext().setAuthentication(
-                                new UsernamePasswordAuthenticationToken(users.get(0), null, List.of()));
+                        if (!users.isEmpty()) {
+                            var authentication=new UsernamePasswordAuthenticationToken(users.get(0),null,List.of());
+                            authentication.setDetails(verified.authenticatedAt());
+                            SecurityContextHolder.getContext().setAuthentication(authentication);
+                        }
                     } catch (ResponseStatusException e) {
                         response.sendError(e.getStatusCode().value(),e.getReason());
                         return;

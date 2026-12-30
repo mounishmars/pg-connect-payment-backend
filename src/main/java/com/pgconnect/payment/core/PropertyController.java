@@ -203,6 +203,9 @@ public class PropertyController {
     @PostMapping("/owner/properties")
     @SecurityRequirement(name="bearerAuth")
     public Map<String,Object> create(@AuthenticationPrincipal UUID user,@Valid @RequestBody PropertyInput body) {
+        Boolean verified=jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM owner_applications WHERE user_id=? AND verification_approved)",Boolean.class,user);
+        if (!Boolean.TRUE.equals(verified))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Owner verification is required before creating a new property");
         return jdbc.queryForMap("""
                 INSERT INTO properties(owner_id,name,description,address,area,city,active) VALUES (?,?,?,?,?,?,?) RETURNING id
                 """,access.owner(user),body.name(),body.description(),body.address(),body.area(),body.city(),body.active());

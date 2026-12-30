@@ -114,7 +114,7 @@ public class PropertyPhotoController {
         return new Photo(photoId, existing.size(), existing.isEmpty());
     }
 
-    private String validateImage(byte[] content) throws IOException {
+    static String validateImage(byte[] content) throws IOException {
         try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(content))) {
             if (input == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid image");
             var readers = ImageIO.getImageReaders(input);

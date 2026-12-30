@@ -241,6 +241,11 @@ public class OperationsController {
             FirebaseIdentity identity=firebase.getIfAvailable();
             if (identity!=null && profile.get("firebase_uid") instanceof String uid) identity.disable(uid);
             jdbc.update("DELETE FROM auth_sessions WHERE user_id=?",user);
+            jdbc.query("SELECT user_id FROM admin_mfa WHERE user_id=? FOR UPDATE", rs -> {},user);
+            jdbc.update("DELETE FROM admin_mfa_sessions WHERE user_id=?",user);
+            jdbc.update("DELETE FROM admin_mfa WHERE user_id=?",user);
+            jdbc.update("DELETE FROM owner_mfa_sessions WHERE user_id=?",user);
+            jdbc.update("DELETE FROM owner_mfa WHERE user_id=?",user);
             jdbc.update("DELETE FROM dev_otp_challenges WHERE phone_number=?",profile.get("phone_number"));
             jdbc.update("DELETE FROM push_devices WHERE user_id=?",user);
             jdbc.update("DELETE FROM notifications WHERE user_id=?",user);
@@ -250,9 +255,14 @@ public class OperationsController {
             jdbc.update("UPDATE support_tickets SET subject='Deleted account',status='RESOLVED' WHERE user_id=?",user);
             jdbc.update("UPDATE account_deletion_requests SET reason='[Removed on account deletion]',review_note='Account anonymized; required records retained' WHERE user_id=?",user);
             jdbc.update("UPDATE owner_profiles SET display_name='Deleted owner' WHERE user_id=?",user);
-            jdbc.update("UPDATE owner_applications SET display_name='Deleted account',status='REJECTED' WHERE user_id=?",user);
+            jdbc.update("DELETE FROM owner_document_drafts WHERE user_id=?",user);
+            jdbc.update("DELETE FROM owner_verification_documents WHERE application_id IN (SELECT id FROM owner_applications WHERE user_id=?)",user);
+            jdbc.update("""
+                    UPDATE owner_applications SET display_name='Deleted account',status='REJECTED',
+                      property_name=NULL,property_address=NULL,verification_approved=false WHERE user_id=?
+                    """,user);
             jdbc.update("UPDATE properties SET active=false WHERE owner_id IN (SELECT id FROM owner_profiles WHERE user_id=?)",user);
-            jdbc.update("UPDATE users SET full_name='Deleted account',phone_number=NULL,is_admin=false,deleted_at=now() WHERE id=?",user);
+            jdbc.update("UPDATE users SET full_name='Deleted account',phone_number=NULL,is_admin=false,owner_application_authorized=false,deleted_at=now() WHERE id=?",user);
         }
         jdbc.update("""
                 UPDATE account_deletion_requests SET status=?,review_note=?,reviewed_by=?,reviewed_at=now() WHERE id=?
@@ -301,32 +311,37 @@ public class OperationsController {
     }
     @GetMapping("/receipts")
     public List<Map<String,Object>> receipts(@AuthenticationPrincipal UUID user,@RequestParam(defaultValue="0") @Min(0) @Max(100000) int page) {
-        return jdbc.queryForList(RECEIPTS+" ORDER BY \"recordedAt\" DESC,id LIMIT 50 OFFSET ?",user,user,user,user,user,user,page*50);
+        boolean ownerVerified=access.ownerSessionAllowed(user);
+        return jdbc.queryForList(RECEIPTS+" ORDER BY \"recordedAt\" DESC,id LIMIT 50 OFFSET ?",
+                user,user,ownerVerified,user,user,ownerVerified,user,user,ownerVerified,page*50);
     }
     @GetMapping("/receipts/{kind}/{id}")
     public Map<String,Object> receipt(@AuthenticationPrincipal UUID user,@PathVariable String kind,@PathVariable UUID id) {
-        return one("SELECT * FROM ("+RECEIPTS+") records WHERE kind=? AND id=?",user,user,user,user,user,user,kind,id);
+        boolean ownerVerified=access.ownerSessionAllowed(user);
+        return one("SELECT * FROM ("+RECEIPTS+") records WHERE kind=? AND id=?",
+                user,user,ownerVerified,user,user,ownerVerified,user,user,ownerVerified,kind,id);
     }
     private static final String RECEIPTS="""
             SELECT c.id,'PAYMENT' AS kind,c.amount,'INR' AS currency,c.gateway_payment_id AS reference,
               'VERIFIED' AS status,true AS "testMode",c.created_at AS "recordedAt",
-              COALESCE(p.name,'Rent invoice '||i.invoice_number) AS description
+              COALESCE(p.name,CASE WHEN i.invoice_type='ELECTRICITY' THEN 'Electricity invoice ' ELSE 'Rent invoice ' END||i.invoice_number) AS description
             FROM marketplace_checkouts c LEFT JOIN bookings bk ON bk.id=c.booking_id
               LEFT JOIN beds b ON b.id=bk.bed_id LEFT JOIN rooms r ON r.id=b.room_id LEFT JOIN properties p ON p.id=r.property_id
               LEFT JOIN rent_invoices i ON i.id=c.invoice_id JOIN owner_profiles o ON o.id=COALESCE(p.owner_id,i.owner_id)
-            WHERE c.status='PAID' AND c.gateway_payment_id IS NOT NULL AND (c.customer_id=? OR o.user_id=?)
+            WHERE c.status='PAID' AND c.gateway_payment_id IS NOT NULL AND (c.customer_id=? OR (o.user_id=? AND ?))
             UNION ALL
             SELECT f.id,'REFUND',f.amount,'INR',f.gateway_refund_id,'PROCESSED',true,f.created_at,
-              COALESCE(p.name,'Rent invoice '||i.invoice_number)
+              COALESCE(p.name,CASE WHEN i.invoice_type='ELECTRICITY' THEN 'Electricity invoice ' ELSE 'Rent invoice ' END||i.invoice_number)
             FROM marketplace_refunds f JOIN marketplace_checkouts c ON c.id=f.checkout_id
               LEFT JOIN bookings bk ON bk.id=c.booking_id LEFT JOIN beds b ON b.id=bk.bed_id
               LEFT JOIN rooms r ON r.id=b.room_id LEFT JOIN properties p ON p.id=r.property_id
               LEFT JOIN rent_invoices i ON i.id=c.invoice_id JOIN owner_profiles o ON o.id=COALESCE(p.owner_id,i.owner_id)
-            WHERE f.status='PROCESSED' AND f.gateway_refund_id IS NOT NULL AND (c.customer_id=? OR o.user_id=?)
+            WHERE f.status='PROCESSED' AND f.gateway_refund_id IS NOT NULL AND (c.customer_id=? OR (o.user_id=? AND ?))
             UNION ALL
-            SELECT pt.id,'STRIPE',pt.amount,pt.currency,pt.gateway_payment_id,'VERIFIED',true,pt.created_at,'Rent invoice '||i.invoice_number
+            SELECT pt.id,'STRIPE',pt.amount,pt.currency,pt.gateway_payment_id,'VERIFIED',true,pt.created_at,
+              CASE WHEN i.invoice_type='ELECTRICITY' THEN 'Electricity invoice ' ELSE 'Rent invoice ' END||i.invoice_number
             FROM payment_transactions pt JOIN payment_orders po ON po.id=pt.payment_order_id
               JOIN rent_invoices i ON i.id=po.rent_invoice_id JOIN owner_profiles o ON o.id=po.owner_id
-            WHERE pt.status='SUCCESS' AND po.gateway='STRIPE' AND (po.payer_user_id=? OR o.user_id=?)
+            WHERE pt.status='SUCCESS' AND po.gateway='STRIPE' AND (po.payer_user_id=? OR (o.user_id=? AND ?))
             """;
 }

@@ -5,11 +5,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,6 +41,12 @@ class CoreApiIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
     @Autowired BookingController bookingController;
+    @MockitoBean OwnerDocumentScanner documentScanner;
+
+    @DynamicPropertySource
+    static void documentProperties(DynamicPropertyRegistry registry) {
+        registry.add("OWNER_DOCUMENT_KEY_FILE",TestOwnerDocumentKey::file);
+    }
 
     private JsonNode postJson(String path,String token,Object body,int status) throws Exception {
         var request=post(path).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(body));
@@ -48,6 +57,10 @@ class CoreApiIntegrationTest {
     private JsonNode signIn(String phone) throws Exception {
         String code=postJson("/api/v1/auth/dev/otp",null,Map.of("phone",phone),200).get("code").asText();
         return postJson("/api/v1/auth/dev/verify",null,Map.of("phone",phone,"code",code,"fullName","Test User"),200);
+    }
+    private void verifiedOwner(JsonNode owner) {
+        jdbc.update("INSERT INTO owner_applications(user_id,display_name,status,verification_approved) VALUES (?,?,'APPROVED',true)",
+                UUID.fromString(owner.get("userId").asText()),"Verified owner");
     }
     @Test
     void swaggerDescribesPublicAndAuthenticatedEndpoints() throws Exception {
@@ -74,7 +87,16 @@ class CoreApiIntegrationTest {
         String adminToken=admin.get("accessToken").asText(),ownerToken=owner.get("accessToken").asText(),
                 tenantToken=tenant.get("accessToken").asText(),otherToken=other.get("accessToken").asText();
         jdbc.update("UPDATE users SET is_admin=true WHERE id=?",UUID.fromString(admin.get("userId").asText()));
-        JsonNode application=postJson("/api/v1/owner-applications",ownerToken,Map.of("displayName","My PG"),200);
+        var image=new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(2,2,BufferedImage.TYPE_INT_RGB),"png",image);
+        var applicationRequest=multipart("/api/v1/owner-applications")
+                .file(new MockMultipartFile("businessDocument","business.png","image/png",image.toByteArray()))
+                .file(new MockMultipartFile("authorityDocument","authority.png","image/png",image.toByteArray()));
+        applicationRequest.param("displayName","My PG").param("propertyName","Test PG").param("propertyAddress","Address")
+                .param("businessType","TRADE_LICENCE").param("authorityType","TITLE")
+                .header("Authorization","Bearer "+ownerToken);
+        JsonNode application=json.readTree(mvc.perform(applicationRequest).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
         mvc.perform(get("/api/v1/owner/properties").header("Authorization","Bearer "+ownerToken)).andExpect(status().isForbidden());
         String approve="/api/v1/admin/owner-applications/"+application.get("id").asText()+"/approve";
         postJson(approve,otherToken,Map.of(),403);
@@ -142,6 +164,7 @@ class CoreApiIntegrationTest {
                 otherToken=other.get("accessToken").asText();
         jdbc.update("INSERT INTO owner_profiles(id,user_id,display_name) VALUES (?,?,?)",
                 UUID.randomUUID(),UUID.fromString(owner.get("userId").asText()),"Owner");
+        verifiedOwner(owner);
         Map<String,Object> details=Map.of("name","First PG","description","","address","Address",
                 "area","OMR","city","Chennai","active",true);
         String property=postJson("/api/v1/owner/properties",ownerToken,details,200).get("id").asText();
@@ -245,6 +268,7 @@ class CoreApiIntegrationTest {
         jdbc.update("INSERT INTO owner_profiles(id,user_id,display_name) VALUES (?,?,?),(?,?,?)",
                 ownerId,UUID.fromString(owner.get("userId").asText()),"Owner",
                 otherId,UUID.fromString(other.get("userId").asText()),"Other");
+        verifiedOwner(owner);
         String property=postJson("/api/v1/owner/properties",ownerToken,
                 Map.of("name","Photo PG","description","","address","Address","area","OMR","city","Chennai","active",true),200).get("id").asText();
         String path="/api/v1/owner/properties/"+property+"/photos";
@@ -292,6 +316,7 @@ class CoreApiIntegrationTest {
                 otherToken=other.get("accessToken").asText();
         jdbc.update("INSERT INTO owner_profiles(id,user_id,display_name) VALUES (?,?,?)",
                 UUID.randomUUID(),UUID.fromString(owner.get("userId").asText()),"Owner");
+        verifiedOwner(owner);
         String property=postJson("/api/v1/owner/properties",ownerToken,
                 Map.of("name","Pricing PG","description","","address","Road","area","OMR","city","Chennai","active",true),200)
                 .get("id").asText();
@@ -356,6 +381,7 @@ class CoreApiIntegrationTest {
         UUID ownerId=UUID.randomUUID();
         jdbc.update("INSERT INTO owner_profiles(id,user_id,display_name) VALUES (?,?,?)",
                 ownerId,UUID.fromString(owner.get("userId").asText()),"Owner");
+        verifiedOwner(owner);
         String token=owner.get("accessToken").asText();
         for (String city : List.of("Chennai","Bangalore","Bengaluru","Delhi")) {
             postJson("/api/v1/owner/properties",token,
@@ -382,6 +408,7 @@ class CoreApiIntegrationTest {
         UUID ownerId=UUID.randomUUID();
         jdbc.update("INSERT INTO owner_profiles(id,user_id,display_name) VALUES (?,?,?)",
                 ownerId,UUID.fromString(owner.get("userId").asText()),"Owner");
+        verifiedOwner(owner);
         String property=postJson("/api/v1/owner/properties",ownerToken,
                 Map.of("name","Filter PG","description","","address","Address","area","OMR","city","Chennai","active",true),200).get("id").asText();
         String amenityPath="/api/v1/owner/properties/"+property+"/amenities";
